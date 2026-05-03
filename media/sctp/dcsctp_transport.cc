@@ -522,14 +522,21 @@ void DcSctpTransport::OnMessageReceived(dcsctp::DcSctpMessage message) {
                         << " on an SCTP packet. Dropping.";
     return;
   }
-  receive_buffer_.Clear();
-  if (!IsEmptyPPID(message.ppid()))
-    receive_buffer_.AppendData(message.payload().data(),
-                               message.payload().size());
+  // Local rather than reused member: capacity tracks the current message,
+  // not session history. A reused buffer would force a COW detach against
+  // any retained downstream reference (e.g. an autoreleased RTCDataBuffer
+  // on iOS, where the network thread has no NSRunLoop to drain the pool)
+  // and re-allocate at the prior high-water capacity, OOMing on sustained
+  // small-message receives after a single large one.
+  CopyOnWriteBuffer payload =
+      IsEmptyPPID(message.ppid())
+          ? CopyOnWriteBuffer()
+          : CopyOnWriteBuffer(message.payload().data(),
+                              message.payload().size());
 
   if (data_channel_sink_) {
     data_channel_sink_->OnDataReceived(message.stream_id().value(), *type,
-                                       receive_buffer_);
+                                       payload);
   }
 }
 
